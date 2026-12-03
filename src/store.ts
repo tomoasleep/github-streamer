@@ -11,6 +11,7 @@ export type StoredEvent = {
   title: string | null;
   body: string | null;
   url: string | null;
+  reviewer: string | null;
   created_at: string;
   first_seen_at: string;
 };
@@ -36,6 +37,8 @@ export type ChangedThread = {
   last_action: string | null;
   last_actor: string;
   actors: string[];
+  review_requested: string[];
+  review_request_removed: string[];
 };
 
 export type FeedState = {
@@ -72,9 +75,10 @@ create view resolved_events as
 select id, type, action, actor, repo, number, title, body,
   coalesce(url, 'https://github.com/' || repo || '/pull/' || number) as url,
   coalesce(thread_url, 'https://github.com/' || repo || '/pull/' || number) as thread_url,
-  created_at, first_seen_at
+  reviewer, created_at, first_seen_at
 from (
   select e.id, e.type, e.action, e.actor, e.repo, e.title, e.body, e.url, e.thread_url, e.created_at, e.first_seen_at,
+    coalesce(json_extract(e.payload, '$.requested_reviewer.login'), 'team:' || json_extract(e.payload, '$.requested_team.slug')) as reviewer,
     coalesce(e.number, (
       select p.number from events p
       where e.number is null and p.repo = e.repo and p.head_ref = e.head_ref and p.number is not null
@@ -106,6 +110,7 @@ create table if not exists gaps (
 `;
 
 const COLUMNS = "id, type, action, actor, repo, number, title, body, url, created_at, first_seen_at";
+const RESOLVED_COLUMNS = "id, type, action, actor, repo, number, title, body, url, reviewer, created_at, first_seen_at";
 
 function threadUrl(repo: string, number: number, payload: Record<string, any>): string {
   const kind = payload.issue && !payload.issue.pull_request ? "issues" : "pull";
@@ -198,7 +203,7 @@ export function openStore(path: string) {
         where.push("(title like ? or body like ?)");
         params.push(`%${q.text}%`, `%${q.text}%`);
       }
-      const sql = `select ${COLUMNS} from resolved_events ${where.length ? `where ${where.join(" and ")}` : ""}
+      const sql = `select ${RESOLVED_COLUMNS} from resolved_events ${where.length ? `where ${where.join(" and ")}` : ""}
         order by first_seen_at desc, created_at desc, id desc limit ?`;
       return db.query(sql).all(...params, q.limit ?? 100) as StoredEvent[];
     },
@@ -208,30 +213,30 @@ export function openStore(path: string) {
       where.push("number is not null");
       const rows = db
         .query(
-          `select ${COLUMNS}, thread_url from resolved_events where ${where.join(" and ")} order by first_seen_at desc, created_at desc, id desc`,
+          `select ${RESOLVED_COLUMNS}, thread_url from resolved_events where ${where.join(" and ")} order by first_seen_at desc, created_at desc, id desc`,
         )
         .all(...params) as (StoredEvent & { thread_url: string })[];
       const threads = new Map<string, ChangedThread>();
       for (const r of rows) {
         const key = `${r.repo}#${r.number}`;
-        const t = threads.get(key);
-        if (t) {
-          t.events += 1;
-          if (!t.actors.includes(r.actor)) t.actors.push(r.actor);
-          continue;
-        }
-        threads.set(key, {
+        const t = threads.get(key) ?? {
           repo: r.repo,
           number: r.number!,
           title: null,
           url: r.thread_url,
-          events: 1,
+          events: 0,
           last_seen_at: r.first_seen_at,
           last_type: r.type,
           last_action: r.action,
           last_actor: r.actor,
-          actors: [r.actor],
-        });
+          actors: [],
+          review_requested: [],
+          review_request_removed: [],
+        };
+        t.events += 1;
+        if (!t.actors.includes(r.actor)) t.actors.push(r.actor);
+        if (r.action === "review_requested" || r.action === "review_request_removed") t[r.action].unshift(r.reviewer!);
+        threads.set(key, t);
       }
       const title = db.query(
         "select title from events where repo = ? and number = ? and title is not null order by first_seen_at desc, created_at desc limit 1",
@@ -239,6 +244,8 @@ export function openStore(path: string) {
       for (const t of threads.values()) {
         const row = title.get(t.repo, t.number) as { title: string } | null;
         t.title = row?.title ?? null;
+        t.review_requested = [...new Set(t.review_requested)];
+        t.review_request_removed = [...new Set(t.review_request_removed)];
       }
       return [...threads.values()];
     },

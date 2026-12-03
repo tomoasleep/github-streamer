@@ -1,7 +1,7 @@
 export type FeedConfig = { path: string; keep: (repo: string) => boolean };
 export type Config = { db?: string; feeds: FeedConfig[] };
 
-type RawFeed = { org?: string; received?: boolean; repo?: string; path?: string; repos?: string[] };
+type RawFeed = { org?: string; received?: boolean; repo?: string; issue_events?: string; path?: string; repos?: string[] };
 type RawConfig = { user?: string; db?: string; feeds?: RawFeed[]; exclude?: string[] };
 
 const matchesAny = (globs: string[], repo: string) => globs.some((g) => new Bun.Glob(g).match(repo));
@@ -17,6 +17,7 @@ export function parseConfig(text: string, home: string): Config {
     if (f.org) return `users/${user()}/events/orgs/${f.org}`;
     if (f.received) return `users/${user()}/received_events`;
     if (f.repo) return `repos/${f.repo}/events`;
+    if (f.issue_events) return `repos/${f.issue_events}/issues/events`;
     if (f.path) return f.path;
     throw new Error(`config: unknown feed ${JSON.stringify(f)}`);
   };
@@ -39,6 +40,7 @@ ${orgs.map((o) => `  - org: ${o}`).join("\n")}
   # - received: true        # watch / follow している repo・人の event
   #   repos: ["owner/*"]    # 省略すると全部
   # - repo: owner/name
+  # - issue_events: owner/name  # その repo の PR に付いたレビュー依頼（Events API には出ない）
 
 # exclude:                  # どの feed から来た event でも保存しない
 #   - "owner/*"

@@ -23,11 +23,12 @@ function fakeGitHub(pages: Record<string, Page>) {
   return { fetcher, calls };
 }
 
-const page = (events: GitHubEvent[], next: string | null = null, etag = 'W/"1"'): Page => ({
+const page = (events: GitHubEvent[], next: string | null = null, etag = 'W/"1"', ids = events.map((e) => e.id)): Page => ({
   status: 200,
   etag,
   pollInterval: 60,
   next,
+  ids,
   events,
 });
 
@@ -56,7 +57,7 @@ describe("syncFeed", () => {
     const store = openStore(":memory:");
     store.saveFeed(polled("2026-11-18T09:00:00.000Z"));
     const { fetcher, calls } = fakeGitHub({
-      [FEED]: { status: 304, etag: 'W/"1"', pollInterval: 60, next: null, events: [] },
+      [FEED]: { status: 304, etag: 'W/"1"', pollInterval: 60, next: null, ids: [], events: [] },
     });
 
     const result = await syncFeed(store, fetcher, FEED, new Date("2026-11-18T09:02:00Z"));
@@ -142,6 +143,32 @@ describe("syncFeed", () => {
     expect(
       await syncFeed(store, third.fetcher, FEED, new Date("2026-11-18T09:05:00Z"), { keep: (repo) => repo === "o/r" }),
     ).toEqual({ status: "updated", inserted: 0, pages: 1, gap: false });
+  });
+
+  test("uses ids of events the fetcher does not ask to store to find where it left off", async () => {
+    const store = openStore(":memory:");
+    store.insertEvents(FEED, [ev("1")], "2026-11-18T01:00:00Z");
+    store.saveFeed(polled("2026-11-18T01:00:00.000Z"));
+    const first = fakeGitHub({ [FEED]: page([ev("3")], "p2", 'W/"2"', ["3", "2"]), p2: page([ev("1")]) });
+    expect(await syncFeed(store, first.fetcher, FEED, new Date("2026-11-18T09:01:00Z"))).toMatchObject({ inserted: 1, pages: 2, gap: false });
+
+    const second = fakeGitHub({ [FEED]: page([], "p2", 'W/"3"', ["4", "2"]) });
+    expect(await syncFeed(store, second.fetcher, FEED, new Date("2026-11-18T09:03:00Z"))).toMatchObject({ pages: 1, gap: false });
+  });
+
+  test("stops after 10 pages and records a gap", async () => {
+    const store = openStore(":memory:");
+    store.insertEvents(FEED, [ev("1")], "2026-11-18T01:00:00Z");
+    store.saveFeed(polled("2026-11-18T01:00:00.000Z"));
+    const pages = Object.fromEntries(
+      Array.from({ length: 12 }, (_, i) => [i === 0 ? FEED : `p${i + 1}`, page([ev(String(100 + i))], `p${i + 2}`)]),
+    );
+    const { fetcher, calls } = fakeGitHub(pages);
+
+    const result = await syncFeed(store, fetcher, FEED, new Date("2026-11-18T09:01:00Z"));
+
+    expect(result).toEqual({ status: "updated", inserted: 10, pages: 10, gap: true });
+    expect(calls).toHaveLength(10);
   });
 
   test("skips polling within the poll interval unless forced", async () => {

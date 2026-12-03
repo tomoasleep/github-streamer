@@ -1,4 +1,5 @@
 import type { Fetcher } from "./sync";
+import { fromIssueEvents, isIssueEventsPath, type RawIssueEvent } from "./issue-events";
 import type { GitHubEvent } from "./types";
 
 async function resolveToken(): Promise<string> {
@@ -19,12 +20,17 @@ export async function createFetcher(): Promise<Fetcher> {
     if (res.status !== 200 && res.status !== 304) {
       throw new Error(`GET ${url} failed: ${res.status} ${await res.text()}`);
     }
+    const body = res.status === 200 ? await res.json() : [];
+    const { ids, events } = isIssueEventsPath(url)
+      ? fromIssueEvents(body as RawIssueEvent[])
+      : { ids: (body as GitHubEvent[]).map((e) => e.id), events: body as GitHubEvent[] };
     return {
       status: res.status,
       etag: res.headers.get("etag"),
       pollInterval: Number(res.headers.get("x-poll-interval") ?? 60),
       next: res.headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1] ?? null,
-      events: res.status === 200 ? ((await res.json()) as GitHubEvent[]) : [],
+      ids,
+      events,
     };
   };
 }

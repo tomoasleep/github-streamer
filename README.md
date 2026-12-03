@@ -28,6 +28,7 @@ feeds:
   - received: true          # users/<user>/received_events（watch / follow している repo・人）
     repos: ["example-oss/*"]  # この feed で保存する repo。省略すると全部
   - repo: rails/rails       # repos/rails/rails/events
+  - issue_events: acme/webapp  # repos/acme/webapp/issues/events（PR のレビュー依頼。下の「レビュー依頼」を参照）
   - path: users/octocat/events
 exclude:                    # どの feed から来た event でも保存しない
   - "noisy-org/*"
@@ -68,6 +69,35 @@ Events API は遅延が 30 秒〜6 時間あり、`created_at` 自体が実際�
 DB は `--db` / `$GITHUB_STREAMER_DB` / `~/.local/share/github-streamer/events.db` の順で決まる。
 token は `$GITHUB_TOKEN`、なければ `gh auth token` を使う。
 
+## レビュー依頼
+
+Events API の feed にはレビュー依頼（`review_requested`）が出ない（下の「Events API の性質」）。
+そこで、`issue_events` に書いた repo は、repo の Issue Events API（`repos/<o>/<r>/issues/events`）も巡回する。
+保存するのは `review_requested` と `review_request_removed` だけで、`PullRequestEvent` として保存する（ID は `issue-event-<id>`）。
+`closed` や `labeled` などは Events API の feed にも出て、保存すると二重になるので保存しない。
+
+- `search`: 各 event の `reviewer` に依頼先が入る。user は login、team は `team:<slug>`。`actor` は依頼した人。
+  text 出力では `alice -> bob` の形で出す。
+- `changed`: 各 PR の `review_requested` / `review_request_removed` に、`--since` 以降に依頼が付いた相手・外れた相手を重複なしで並べる。
+  付いた後に外れた相手も `review_requested` に残る（打ち消さない）。今のレビュアーを知りたいときは gh で見る。
+
+限界:
+
+- 設定に書いた repo の依頼しか拾えない。org 全体を 1 回で取る API はない。
+- 応答は最大 60 秒キャッシュされる（`Cache-Control: max-age=60`）。
+- 1 回の `sync` で最大 10 ページ（1,000 件）まで送る。前回取得した event に届かなければ `gaps` に記録する。
+  Events API と違い、Issue Events API は古い event も返すので、巡回が止まっていても 10 ページ以内なら後から取り戻せる。
+- 初回の `sync` で取った event（最大 1,000 件）は、`first_seen_at` が初回の `sync` の時刻になる。設定に足した直後の `changed` には、古い依頼がまとめて載る。
+- PR 以外の Issue Events（`mentioned`・`subscribed`・project の status の変更など）が増えても ETag が変わるので、200 が返り rate limit を消費する。
+
+2026-11-19 に、ある private repo（1 日に PR が数十本動く）で実測した値:
+
+- 6 本の PR で、PR の timeline の `review_requested` と ID まで一致した。
+- 日中は 100 件で 3.5〜5 時間分。60 秒おきだと、ほぼ毎回 200 になる（約 25 リクエスト/時、1 ページ約 1.4MB）。304 は rate limit を消費しない。
+- `requested_reviewer` と `requested_team` は、どちらか一方だけが入る。
+- team への依頼が、GitHub の自動割り当て（team の review assignment）で数秒後に外され、個人への依頼に置き換わることが多い。
+  この場合、`review_requested` には team と個人の両方が、`review_request_removed` には team が並ぶ。
+
 ## Events API の性質（2026-11-18 に実測）
 
 - `users/<you>/events/orgs/<org>` は private repo を含む org 全体のイベントを返す。`orgs/<org>/events` は public のみ。
@@ -83,5 +113,5 @@ token は `$GITHUB_TOKEN`、なければ `gh auth token` を使う。
 - org feed には `PullRequestReviewEvent:updated`（review の編集）が出ない。
 - PR の timeline と比べた結果:
   - feed に出る: comment、review、review comment、opened / merged / closed / labeled
-  - 出ない: review_requested、renamed、mentioned
+  - 出ない: review_requested、renamed、mentioned（review_requested は `issue_events` で補う）
   - PR branch への push は `PushEvent` として出るが PR 番号を持たないため、`changed` には載らない
