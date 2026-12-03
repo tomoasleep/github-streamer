@@ -12,6 +12,7 @@ feeds:
     repos: ["example-oss/*"]
   - repo: rails/rails
   - path: users/octocat/events
+  - issue_events: rails/rails
 exclude: ["noisy-org/*"]
 `,
       "/home/me",
@@ -22,6 +23,7 @@ exclude: ["noisy-org/*"]
       "users/octocat/received_events",
       "repos/rails/rails/events",
       "users/octocat/events",
+      "repos/rails/rails/issues/events",
     ]);
     expect(config.db).toBeUndefined();
   });

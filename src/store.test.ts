@@ -44,6 +44,7 @@ describe("store", () => {
         title: "ログイン画面の不具合",
         body: "再現手順を追記しました",
         url: "https://github.com/acme/webapp/issues/10#issuecomment-1",
+        reviewer: null,
         created_at: "2026-11-18T09:00:00Z",
         first_seen_at: "2026-11-18T09:01:00Z",
       },
@@ -108,6 +109,8 @@ describe("store", () => {
         last_action: "created",
         last_actor: "carol",
         actors: ["carol"],
+        review_requested: [],
+        review_request_removed: [],
       },
       {
         repo: "acme/tools",
@@ -120,6 +123,8 @@ describe("store", () => {
         last_action: "closed",
         last_actor: "bob",
         actors: ["bob"],
+        review_requested: [],
+        review_request_removed: [],
       },
     ]);
     expect(store.changed({ since: "2026-11-18T08:30:00Z", repo: "acme/tools" }).map((t) => t.number)).toEqual([5]);
@@ -164,6 +169,8 @@ describe("store", () => {
         last_action: null,
         last_actor: "bob",
         actors: ["bob"],
+        review_requested: [],
+        review_request_removed: [],
       },
     ]);
     expect(store.search({ repo: "acme/tools", number: 5 }).map((e) => e.id)).toEqual(["3", "2", "1"]);
@@ -188,6 +195,46 @@ describe("store", () => {
     );
 
     expect(store.changed({ since: "2026-11-18T09:00:00Z" })).toEqual([]);
+  });
+
+  test("shows who was asked for a review and who was removed", () => {
+    const store = openStore(":memory:");
+    const review = (id: string, action: string, to: { requested_reviewer?: { login: string }; requested_team?: { slug: string } }): GitHubEvent => ({
+      id,
+      type: "PullRequestEvent",
+      actor: { login: "alice" },
+      repo: { name: "acme/webapp" },
+      created_at: "2026-11-18T09:00:00Z",
+      payload: { action, number: 7, pull_request: { number: 7, title: "検索を速くする" }, requested_reviewer: null, requested_team: null, ...to },
+    });
+    store.insertEvents(FEED, [review("1", "review_requested", { requested_reviewer: { login: "old" } })], "2026-11-18T08:00:00Z");
+    store.insertEvents(
+      FEED,
+      [
+        review("2", "review_requested", { requested_team: { slug: "reviewers" } }),
+        review("3", "review_request_removed", { requested_team: { slug: "reviewers" } }),
+        review("4", "review_requested", { requested_reviewer: { login: "bob" } }),
+        review("5", "review_requested", { requested_reviewer: { login: "carol" } }),
+        review("6", "review_requested", { requested_reviewer: { login: "bob" } }),
+      ],
+      "2026-11-18T09:01:00Z",
+    );
+
+    expect(store.search({ since: "2026-11-18T09:00:00Z" }).map((e) => [e.id, e.action, e.reviewer])).toEqual([
+      ["6", "review_requested", "bob"],
+      ["5", "review_requested", "carol"],
+      ["4", "review_requested", "bob"],
+      ["3", "review_request_removed", "team:reviewers"],
+      ["2", "review_requested", "team:reviewers"],
+    ]);
+    expect(store.changed({ since: "2026-11-18T09:00:00Z" })).toMatchObject([
+      {
+        number: 7,
+        title: "検索を速くする",
+        review_requested: ["team:reviewers", "bob", "carol"],
+        review_request_removed: ["team:reviewers"],
+      },
+    ]);
   });
 
   test("gives the oldest last poll as the cursor for the next query", () => {

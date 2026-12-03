@@ -6,8 +6,11 @@ export type Page = {
   etag: string | null;
   pollInterval: number;
   next: string | null;
+  ids: string[];
   events: GitHubEvent[];
 };
+
+const MAX_PAGES = 10;
 
 export type Fetcher = (url: string, etag: string | null) => Promise<Page>;
 
@@ -39,23 +42,25 @@ export async function syncFeed(
   }
 
   const events: GitHubEvent[] = [];
+  const ids: string[] = [];
   let page = first;
   let pages = 1;
   let reachedSeen = false;
   while (true) {
     events.push(...page.events);
-    if (store.seenInFeed(path, page.events.map((e) => e.id)).size > 0) {
+    ids.push(...page.ids);
+    if (store.seenInFeed(path, page.ids).size > 0) {
       reachedSeen = true;
       break;
     }
-    if (!page.next) break;
+    if (!page.next || pages >= MAX_PAGES) break;
     page = await fetcher(page.next, null);
     pages += 1;
   }
 
   const keep = opts.keep ?? (() => true);
   const inserted = store.insertEvents(path, events.filter((e) => keep(e.repo.name)), polledAt);
-  store.markSeen(path, events.map((e) => e.id));
+  store.markSeen(path, ids);
   const gap = hadEvents && !reachedSeen;
   if (gap) store.recordGap({ feed: path, after: feed!.last_polled_at, before: polledAt });
   store.saveFeed({ path, etag: first.etag, poll_interval: first.pollInterval, last_polled_at: polledAt });

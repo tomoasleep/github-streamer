@@ -14,7 +14,8 @@ const USAGE = `usage:
       writes the recommended config (every org you belong to) unless the config file already exists
   github-streamer sync [<feed>...] [--force]
       without feeds, syncs the feeds in the config file
-      feed: GitHub Events API path, e.g. users/<you>/events/orgs/<org>, users/<you>/received_events, repos/<o>/<r>/events
+      feed: GitHub Events API path, e.g. users/<you>/events/orgs/<org>, users/<you>/received_events, repos/<o>/<r>/events,
+            or repos/<o>/<r>/issues/events (stores only review_requested / review_request_removed)
   github-streamer changed --since <2h|1d|ISO8601> [--repo owner/name] [--json]
   github-streamer search [--since ..] [--repo ..] [--number N] [--type T] [--actor A] [--text S] [--limit N] [--json]
 
@@ -108,7 +109,17 @@ switch (command) {
     printStatus(since);
     for (const t of threads) {
       console.log(
-        [t.last_seen_at, `${t.repo}#${t.number}`, `${t.last_type}:${t.last_action ?? "-"}`, `by ${t.actors.join(",")}`, `(${t.events})`, short(t.title, 60), t.url].join("\t"),
+        [
+          t.last_seen_at,
+          `${t.repo}#${t.number}`,
+          `${t.last_type}:${t.last_action ?? "-"}`,
+          `by ${t.actors.join(",")}`,
+          `(${t.events})`,
+          short(t.title, 60),
+          t.url,
+          ...(t.review_requested.length ? [`review_requested=${t.review_requested.join(",")}`] : []),
+          ...(t.review_request_removed.length ? [`review_request_removed=${t.review_request_removed.join(",")}`] : []),
+        ].join("\t"),
       );
     }
     break;
@@ -130,7 +141,7 @@ switch (command) {
     printStatus(since);
     for (const e of events) {
       console.log(
-        [e.first_seen_at, e.created_at, e.number ? `${e.repo}#${e.number}` : e.repo, `${e.type}:${e.action ?? "-"}`, e.actor, short(e.title, 40), short(e.body, 60), e.url ?? ""].join("\t"),
+        [e.first_seen_at, e.created_at, e.number ? `${e.repo}#${e.number}` : e.repo, `${e.type}:${e.action ?? "-"}`, e.reviewer ? `${e.actor} -> ${e.reviewer}` : e.actor, short(e.title, 40), short(e.body, 60), e.url ?? ""].join("\t"),
       );
     }
     break;
