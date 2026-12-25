@@ -90,7 +90,7 @@ Events API の feed にはレビュー依頼（`review_requested`）が出ない
 - 初回の `sync` で取った event（最大 1,000 件）は、`first_seen_at` が初回の `sync` の時刻になる。設定に足した直後の `changed` には、古い依頼がまとめて載る。
 - PR 以外の Issue Events（`mentioned`・`subscribed`・project の status の変更など）が増えても ETag が変わるので、200 が返り rate limit を消費する。
 
-2026-11-19 に、ある private repo（1 日に PR が数十本動く）で実測した値:
+2026-11-19 に、PR の動きが多い repo で実測した値:
 
 - 6 本の PR で、PR の timeline の `review_requested` と ID まで一致した。
 - 日中は 100 件で 3.5〜5 時間分。60 秒おきだと、ほぼ毎回 200 になる（約 25 リクエスト/時、1 ページ約 1.4MB）。304 は rate limit を消費しない。
@@ -101,7 +101,7 @@ Events API の feed にはレビュー依頼（`review_requested`）が出ない
 ## Events API の性質（2026-11-18 に実測）
 
 - `users/<you>/events/orgs/<org>` は private repo を含む org 全体のイベントを返す。`orgs/<org>/events` は public のみ。
-- 1 feed あたり最新 300 件まで（per_page=100 で 3 ページ）。acme org の日中だと約 6 時間分。
+- 1 feed あたり最新 300 件まで（per_page=100 で 3 ページ）。動きの多い org の日中だと約 6 時間分。
   前回取得した event に届かないまま最後のページまで来たら `gaps` に記録し、`changed` / `search` 実行時に stderr へ警告する。
 - `If-None-Match` による 304 は rate limit を消費しない。`X-Poll-Interval` 秒が経つまでの `sync` は API を呼ばずに skip する。
   60 秒おき・3 feed で、日中は約 70 リクエスト/時（rate limit を消費する 200 応答のみ）。
@@ -114,4 +114,8 @@ Events API の feed にはレビュー依頼（`review_requested`）が出ない
 - PR の timeline と比べた結果:
   - feed に出る: comment、review、review comment、opened / merged / closed / labeled
   - 出ない: review_requested、renamed、mentioned（review_requested は `issue_events` で補う）
-  - PR branch への push は `PushEvent` として出るが PR 番号を持たないため、`changed` には載らない
+  - PR branch への push は `PushEvent` として出るが PR 番号を持たないため、head branch が同じ PR に紐づける（「Usage」を参照）
+
+## License
+
+[MIT](LICENSE)
